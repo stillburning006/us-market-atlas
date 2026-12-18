@@ -65,13 +65,12 @@ def get_us_universe(max_tickers=1800):
 
     ticker_list = sorted(tickers)
     if len(ticker_list) > max_tickers:
-        # Evenly sample across alphabetical list for broad market representation
         step = len(ticker_list) / max_tickers
         ticker_list = [ticker_list[int(i * step)] for i in range(max_tickers)]
     return ticker_list
 
 
-def download_in_batches(tickers, period="15mo", batch_size=200):
+def download_in_batches(tickers, period="15mo", batch_size=150):
     """Download OHLCV data in batches using yfinance."""
     close_frames, high_frames, low_frames, vol_frames = [], [], [], []
     for i in range(0, len(tickers), batch_size):
@@ -103,19 +102,31 @@ def download_in_batches(tickers, period="15mo", batch_size=200):
                 vol_frames.append(df[["Volume"]].rename(columns={"Volume": sym}))
         except Exception as e:
             print(f"Batch error: {e}")
-        time.sleep(0.5)
+        time.sleep(0.6)
 
     close = pd.concat(close_frames, axis=1)
     high = pd.concat(high_frames, axis=1)
     low = pd.concat(low_frames, axis=1)
     vol = pd.concat(vol_frames, axis=1)
 
-    # Drop duplicate columns and illiquid / sparse tickers
+    # Drop duplicate columns and sparse tickers
     close = close.loc[:, ~close.columns.duplicated()].dropna(axis=1, thresh=int(len(close) * 0.6))
     valid_cols = close.columns
     high = high.loc[:, ~high.columns.duplicated()][valid_cols]
     low = low.loc[:, ~low.columns.duplicated()][valid_cols]
     vol = vol.loc[:, ~vol.columns.duplicated()][valid_cols]
+
+    # Drop incomplete sessions (e.g. if Yahoo Finance hasn't settled >=85% of tickers yet)
+    min_valid = int(close.shape[1] * 0.85)
+    valid_rows = close.notna().sum(axis=1) >= min_valid
+    dropped = int((~valid_rows).sum())
+    if dropped > 0:
+        print(f"Dropped {dropped} incomplete session(s) with <85% ticker coverage.")
+    close = close.loc[valid_rows]
+    high = high.loc[close.index]
+    low = low.loc[close.index]
+    vol = vol.loc[close.index]
+
     return close, high, low, vol
 
 
@@ -128,7 +139,7 @@ def compute_breadth():
     tickers = get_us_universe(max_tickers=1800)
     print(f"Selected {len(tickers)} US equities.")
 
-    close, high, low, vol = download_in_batches(tickers, period="15mo", batch_size=200)
+    close, high, low, vol = download_in_batches(tickers, period="15mo", batch_size=150)
     universe_size = close.shape[1]
     print(f"Valid equities with history: {universe_size}")
 
