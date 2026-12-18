@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>US Market Atlas - Live Auto-Updating Breadth Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --green: #10b981;
+      --red: #ef4444;
+      --blue: #3b82f6;
+      --amber: #f59e0b;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 16px;
+    }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 10px; background: var(--blue);
+      display: grid; place-items: center; font-weight: 800; font-size: 14px;
+    }
+    .title h1 { font-size: 18px; font-weight: 700; }
+    .title p { font-size: 12px; color: var(--muted); }
+    .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+    }
+    .pill.live { border-color: #065f46; color: #34d399; background: rgba(16,185,129,0.1); }
+    .pill.demo { border-color: #92400e; color: #fbbf24; background: rgba(245,158,11,0.1); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+    input[type="text"] {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 12px; border-radius: 8px; font-size: 13px; min-width: 240px;
+    }
+    .btn {
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn.active, .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .section-title {
+      font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--muted); margin: 22px 0 10px; font-weight: 700;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .card-head h3 { font-size: 14px; font-weight: 600; }
+    .card-stat { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .chart-wrap { position: relative; height: 220px; width: 100%; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    .pos { color: var(--green); font-weight: 600; }
+    .neg { color: var(--red); font-weight: 600; }
+    @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">UA</div>
+      <div class="title">
+        <h1>US Market Atlas</h1>
+        <p>Auto-Updating 44-Parameter Market Breadth Dashboard</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span id="statusPill" class="pill demo">Loading data...</span>
+      <span id="universePill" class="pill">Universe: —</span>
+      <span id="sessionPill" class="pill">Session: —</span>
+    </div>
+  </div>
+
+  <div class="controls">
+    <input type="text" id="filterInput" placeholder="Filter widgets (e.g. 50 DMA, CLV, Stockbee)..." />
+    <button class="btn" data-range="63">3M</button>
+    <button class="btn active" data-range="126">6M</button>
+    <button class="btn" data-range="252">1Y</button>
+    <button class="btn primary" id="refreshBtn">↻ Refresh Data</button>
+  </div>
+
+  <div id="dashboard"></div>
+
+  <script>
+    let rawData = null;
+    let currentRange = 126;
+    let charts = [];
+
+    function lastVal(arr) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i] !== null && arr[i] !== undefined) return arr[i];
+      }
+      return "—";
+    }
+
+    function sliceSeries(arr, n) {
+      return arr ? arr.slice(-n) : [];
+    }
+
+    function destroyCharts() {
+      charts.forEach(c => c.destroy());
+      charts = [];
+    }
+
+    function makeLineCard(container, id, title, statText, labels, datasets, type = "line") {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.dataset.title = title.toLowerCase();
+      card.innerHTML = `
+        <div class="card-head">
+          <h3>${title}</h3>
+          <span class="card-stat">${statText}</span>
+        </div>
+        <div class="chart-wrap"><canvas id="c_${id}"></canvas></div>
+      `;
+      container.appendChild(card);
+      const ctx = card.querySelector("canvas").getContext("2d");
+      const chart = new Chart(ctx, {
+        type,
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { labels: { color: "#9ca3af", boxWidth: 10, font: { size: 11 } } }
+          },
+          scales: {
+            x: { ticks: { color: "#6b7280", maxTicksLimit: 6, font: { size: 10 } }, grid: { color: "rgba(255,255,255,0.04)" } },
+            y: { ticks: { color: "#6b7280", font: { size: 10 } }, grid: { color: "rgba(255,255,255,0.06)" } }
+          }
+        }
+      });
+      charts.push(chart);
+    }
+
+    function makeTableCard(container, title, headers, rowsHtml) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.dataset.title = title.toLowerCase();
+      card.innerHTML = `
+        <div class="card-head"><h3>${title}</h3></div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+      container.appendChild(card);
+    }
+
+    function ds(label, data, color, fill = false) {
+      return { label, data, borderColor: color, backgroundColor: color + "33", borderWidth: 1.8, pointRadius: 0, tension: 0.2, fill };
+    }
+
+    function render() {
+      if (!rawData) return;
+      destroyCharts();
+      const root = document.getElementById("dashboard");
+      root.innerHTML = "";
+      const s = rawData.series;
+      const labels = sliceSeries(rawData.dates, currentRange);
+      const sl = (k) => sliceSeries(s[k], currentRange);
+
+      const addSection = (name) => {
+        const h = document.createElement("div");
+        h.className = "section-title";
+        h.textContent = name;
+        root.appendChild(h);
+        const g = document.createElement("div");
+        g.className = "grid";
+        root.appendChild(g);
+        return g;
+      };
+
+      // Section 1: Moving Average Breadth & Volatility (1-11)
+      const g1 = addSection("Moving Average Breadth & Volatility Movers (1–11)");
+      makeLineCard(g1, 1, "1. Stocks Above & Below 10 DMA", `Abv: ${lastVal(s.abv10)} | Blw: ${lastVal(s.blw10)}`, labels, [ds("Above 10 DMA", sl("abv10"), "#10b981"), ds("Below 10 DMA", sl("blw10"), "#ef4444")]);
+      makeLineCard(g1, 2, "2. Stocks Above & Below 20 DMA", `Abv: ${lastVal(s.abv20)} | Blw: ${lastVal(s.blw20)}`, labels, [ds("Above 20 DMA", sl("abv20"), "#10b981"), ds("Below 20 DMA", sl("blw20"), "#ef4444")]);
+      makeLineCard(g1, 3, "3. Stocks Above vs Below 50 DMA", `Abv: ${lastVal(s.abv50)} | Blw: ${lastVal(s.blw50)}`, labels, [ds("Above 50 DMA", sl("abv50"), "#10b981"), ds("Below 50 DMA", sl("blw50"), "#ef4444")]);
+      makeLineCard(g1, 4, "4. Stocks Above vs Below 200 DMA", `Abv: ${lastVal(s.abv200)} | Blw: ${lastVal(s.blw200)}`, labels, [ds("Above 200 DMA", sl("abv200"), "#10b981"), ds("Below 200 DMA", sl("blw200"), "#ef4444")]);
+      makeLineCard(g1, 5, "5. Up & Down > 5.1% in 1 Day", `Up: ${lastVal(s.up51)} | Dn: ${lastVal(s.dn51)}`, labels, [ds("Up >5.1%", sl("up51"), "#10b981"), ds("Down >5.1%", sl("dn51"), "#ef4444")], "bar");
+      makeLineCard(g1, 6, "6. 10% Up & 10% Down in 5 Days", `Up: ${lastVal(s.up10_5d)} | Dn: ${lastVal(s.dn10_5d)}`, labels, [ds("+10% 5d", sl("up10_5d"), "#10b981"), ds("-10% 5d", sl("dn10_5d"), "#ef4444")]);
+      makeLineCard(g1, 7, "7. 20% Up & 20% Down in 5 Days", `Up: ${lastVal(s.up20_5d)} | Dn: ${lastVal(s.dn20_5d)}`, labels, [ds("+20% 5d", sl("up20_5d"), "#10b981"), ds("-20% 5d", sl("dn20_5d"), "#ef4444")]);
+      makeLineCard(g1, 8, "8. Stocks Above 20 & 50 DMA", `20D: ${lastVal(s.abv20)} | 50D: ${lastVal(s.abv50)}`, labels, [ds("Above 20 DMA", sl("abv20"), "#3b82f6"), ds("Above 50 DMA", sl("abv50"), "#f59e0b")]);
+      makeLineCard(g1, 9, "9. Positive vs Negative Volumes (B)", `Pos: ${lastVal(s.pos_vol)}B | Neg: ${lastVal(s.neg_vol)}B`, labels, [ds("Pos Vol", sl("pos_vol"), "#10b981"), ds("Neg Vol", sl("neg_vol"), "#ef4444"), ds("4% Bull Vol", sl("bull4_vol"), "#3b82f6"), ds("4% Bear Vol", sl("bear4_vol"), "#f59e0b")]);
+      makeLineCard(g1, 10, "10. 52-Week New High vs New Low", `NH: ${lastVal(s.nh_52w)} | NL: ${lastVal(s.nl_52w)}`, labels, [ds("52W Highs", sl("nh_52w"), "#10b981"), ds("52W Lows", sl("nl_52w"), "#ef4444")]);
+      makeLineCard(g1, 11, "11. Net New 52-Week High & Low", `Net: ${lastVal(s.net_52w)}`, labels, [ds("Net 52W NH-NL", sl("net_52w"), "#3b82f6", true)], "bar");
+
+      // Section 2: Breadth Matrices, MBM 2.0 & Stockbee (12-17)
+      const g2 = addSection("Breadth Matrices, MBM 2.0 & Stockbee Monitor (12–17)");
+      makeTableCard(g2, "12. Market Breadth Table (Latest Session)", ["Metric", "Count"], `
+        <tr><td>Up 4.5%+ Today</td><td class="pos">${lastVal(s.up45)}</td></tr>
+        <tr><td>Down 4.5%+ Today</td><td class="neg">${lastVal(s.dn45)}</td></tr>
+        <tr><td>Up 20%+ in 5 Days</td><td class="pos">${lastVal(s.up20_5d)}</td></tr>
+        <tr><td>Down 20%+ in 5 Days</td><td class="neg">${lastVal(s.dn20_5d)}</td></tr>
+        <tr><td>Above 20 DMA</td><td class="pos">${lastVal(s.abv20)}</td></tr>
+        <tr><td>Below 20 DMA</td><td class="neg">${lastVal(s.blw20)}</td></tr>
+      `);
+      makeLineCard(g2, 13, "13. MBM 2.0 (Magnitude): % Above DMAs", `10D:${lastVal(s.pct10)}% 50D:${lastVal(s.pct50)}%`, labels, [ds("10 DMA %", sl("pct10"), "#10b981"), ds("20 DMA %", sl("pct20"), "#3b82f6"), ds("50 DMA %", sl("pct50"), "#f59e0b"), ds("200 DMA %", sl("pct200"), "#a855f7")]);
+      makeLineCard(g2, 14, "14. Breadth Summary: 4% Adv vs Dec", `Adv: ${lastVal(s.up4)} | Dec: ${lastVal(s.dn4)}`, labels, [ds("4% Advance", sl("up4"), "#10b981"), ds("4% Decline", sl("dn4"), "#ef4444")], "bar");
+      makeTableCard(g2, "15. MBM 2.0 (Velocity) - Basic", ["Indicator", "Value"], `
+        <tr><td>4% Advance</td><td class="pos">${lastVal(s.up4)}</td></tr>
+        <tr><td>4% Decline</td><td class="neg">${lastVal(s.dn4)}</td></tr>
+        <tr><td>Net 4% Breadth</td><td>${(lastVal(s.up4) - lastVal(s.dn4))}</td></tr>
+        <tr><td>+15% in 5 Days</td><td class="pos">${lastVal(s.up15_5d)}</td></tr>
+        <tr><td>-10% in 5 Days</td><td class="neg">${lastVal(s.dn10_5d)}</td></tr>
+        <tr><td>Positive Volume (B)</td><td>${lastVal(s.pos_vol)}</td></tr>
+      `);
+      makeTableCard(g2, "16. MBM 2.0 (Velocity) - Advanced", ["Indicator", "Value"], `
+        <tr><td>Up Close %</td><td class="pos">${lastVal(s.adv_pct)}%</td></tr>
+        <tr><td>Down Close %</td><td class="neg">${lastVal(s.dec_pct)}%</td></tr>
+        <tr><td>New 52W High</td><td class="pos">${lastVal(s.nh_52w)}</td></tr>
+        <tr><td>New 52W Low</td><td class="neg">${lastVal(s.nl_52w)}</td></tr>
+        <tr><td>Net 52W NH-NL</td><td>${lastVal(s.net_52w)}</td></tr>
+      `);
+      makeTableCard(g2, "17. Stockbee Market Monitor", ["Metric", "Bull / Value", "Bear"], `
+        <tr><td>4% Daily Movers</td><td class="pos">${lastVal(s.up4)}</td><td class="neg">${lastVal(s.dn4)}</td></tr>
+        <tr><td>5-Day Ratio</td><td>${lastVal(s.ratio5d)}</td><td>—</td></tr>
+        <tr><td>10-Day Ratio</td><td>${lastVal(s.ratio10d)}</td><td>—</td></tr>
+        <tr><td>Q25 (25% in Quarter)</td><td class="pos">${lastVal(s.q25_bull)}</td><td class="neg">${lastVal(s.q25_bear)}</td></tr>
+        <tr><td>M25 (25% in Month)</td><td class="pos">${lastVal(s.m25_bull)}</td><td class="neg">${lastVal(s.m25_bear)}</td></tr>
+        <tr><td>M50 (50% in Month)</td><td class="pos">${lastVal(s.m50_bull)}</td><td class="neg">${lastVal(s.m50_bear)}</td></tr>
+      `);
+
+      // Section 3: Sector Rankings & Participation (18-29)
+      const g3 = addSection("Sector Rankings, Highs/Lows & Participation % (18–29)");
+      const renderSectorTable = (num, label, key) => {
+        const list = (rawData.sector_rankings && rawData.sector_rankings[key]) || [];
+        const rows = list.map(x => `<tr><td>${x.name}</td><td><b>${x.ticker}</b></td><td class="${x.ret >= 0 ? 'pos' : 'neg'}">${x.ret >= 0 ? '+' : ''}${x.ret}%</td></tr>`).join("");
+        makeTableCard(g3, `${num}. ${label} Sector Ranking`, ["Sector", "ETF", `${key} %`], rows);
+      };
+      renderSectorTable(18, "Weekly (1W)", "1W");
+      renderSectorTable(19, "15-Day (15D)", "15D");
+      renderSectorTable(20, "Monthly (1M)", "1M");
+      renderSectorTable(21, "3-Month (3M)", "3M");
+      makeLineCard(g3, 22, "22. New 1-Month High vs Low", `NH: ${lastVal(s.nh_1m)} | NL: ${lastVal(s.nl_1m)}`, labels, [ds("1M Highs", sl("nh_1m"), "#10b981"), ds("1M Lows", sl("nl_1m"), "#ef4444")]);
+      makeLineCard(g3, 23, "23. New 3-Month High vs Low", `NH: ${lastVal(s.nh_3m)} | NL: ${lastVal(s.nl_3m)}`, labels, [ds("3M Highs", sl("nh_3m"), "#10b981"), ds("3M Lows", sl("nl_3m"), "#ef4444")]);
+      makeLineCard(g3, 24, "24. New 52-Week High vs Low (Trend)", `NH: ${lastVal(s.nh_52w)} | NL: ${lastVal(s.nl_52w)}`, labels, [ds("52W Highs", sl("nh_52w"), "#10b981", true), ds("52W Lows", sl("nl_52w"), "#ef4444", true)]);
+      makeLineCard(g3, 25, "25. % Above 200 SMA", `${lastVal(s.pct200)}%`, labels, [ds("% > 200 SMA", sl("pct200"), "#a855f7", true)]);
+      makeLineCard(g3, 26, "26. % Above 50 SMA", `${lastVal(s.pct50)}%`, labels, [ds("% > 50 SMA", sl("pct50"), "#f59e0b", true)]);
+      makeLineCard(g3, 27, "27. % Above 20 SMA", `${lastVal(s.pct20)}%`, labels, [ds("% > 20 SMA", sl("pct20"), "#3b82f6", true)]);
+      makeLineCard(g3, 28, "28. Broad Advances % vs Declines %", `Adv: ${lastVal(s.adv_pct)}% | Dec: ${lastVal(s.dec_pct)}%`, labels, [ds("Adv %", sl("adv_pct"), "#10b981"), ds("Dec %", sl("dec_pct"), "#ef4444")]);
+      makeLineCard(g3, 29, "29. Positive vs Negative Volume Trend", `Pos: ${lastVal(s.pos_vol)}B`, labels, [ds("Pos Vol (B)", sl("pos_vol"), "#10b981"), ds("Neg Vol (B)", sl("neg_vol"), "#ef4444")], "bar");
+
+      // Section 4: CLV, Momentum, Monitors & 10-DCR (30-44)
+      const g4 = addSection("CLV, Momentum Dashboards, Monitors & 10-DCR (30–44)");
+      makeLineCard(g4, 30, "30. CLV Analysis (<=30, 30–50, >=50)", `>=50: ${lastVal(s.clv_high)}`, labels, [ds("CLV >=50", sl("clv_high"), "#10b981"), ds("CLV 30-50", sl("clv_mid"), "#f59e0b"), ds("CLV <=30", sl("clv_low"), "#ef4444")]);
+      makeLineCard(g4, 31, "31. Q25 Primary Breadth Ratio", `Ratio: ${lastVal(s.q25_ratio)}`, labels, [ds("Q25 Ratio", sl("q25_ratio"), "#3b82f6", true)]);
+      makeLineCard(g4, 32, "32. Hamma Mswing Score", `Score: ${lastVal(s.mswing)}`, labels, [ds("Mswing", sl("mswing"), "#10b981"), ds("SMA5", sl("mswing_sma5"), "#f59e0b")]);
+      makeLineCard(g4, 33, "33. 20-Day Momentum Dashboard", `Mom20: ${lastVal(s.mom20)}`, labels, [ds("Mom 20", sl("mom20"), "#3b82f6"), ds("SMA5(m20)", sl("sma5_m20"), "#f59e0b")]);
+      makeLineCard(g4, 34, "34. 10-Day Momentum Dashboard", `Mom10: ${lastVal(s.mom10)}`, labels, [ds("Mom 10", sl("mom10"), "#10b981"), ds("SMA5(m10)", sl("sma5_m10"), "#f59e0b")]);
+      makeLineCard(g4, 35, "35. 50-Day Momentum Dashboard", `Mom50: ${lastVal(s.mom50)}`, labels, [ds("Mom 50", sl("mom50"), "#a855f7"), ds("SMA5(m50)", sl("sma5_m50"), "#f59e0b")]);
+      makeLineCard(g4, 36, "36. 34/13 Market Monitor (Bull vs Bear)", `Bull: ${lastVal(s.ret34_bull)} | Bear: ${lastVal(s.ret34_bear)}`, labels, [ds("34/13 Bull", sl("ret34_bull"), "#10b981"), ds("34/13 Bear", sl("ret34_bear"), "#ef4444")]);
+      makeLineCard(g4, 37, "37. 4% Market Monitor (Bull vs Bear)", `Bull: ${lastVal(s.up4)} | Bear: ${lastVal(s.dn4)}`, labels, [ds("4% Bull", sl("up4"), "#10b981"), ds("4% Bear", sl("dn4"), "#ef4444")]);
+      makeLineCard(g4, 38, "38. Q25 Market Monitor (Bull vs Bear)", `Bull: ${lastVal(s.q25_bull)} | Bear: ${lastVal(s.q25_bear)}`, labels, [ds("Q25 Bull", sl("q25_bull"), "#10b981"), ds("Q25 Bear", sl("q25_bear"), "#ef4444")]);
+      makeLineCard(g4, 39, "39. 10-DCR of 20-Day MA", `${lastVal(s.dcr10_20ma)}`, labels, [ds("10-DCR 20MA", sl("dcr10_20ma"), "#3b82f6", true)], "bar");
+      makeLineCard(g4, 40, "40. 10-DCR of 50-Day MA", `${lastVal(s.dcr10_50ma)}`, labels, [ds("10-DCR 50MA", sl("dcr10_50ma"), "#a855f7", true)], "bar");
+      makeLineCard(g4, 41, "41. 10-DCR of 4% Breakouts", `${lastVal(s.dcr10_4pct)}`, labels, [ds("10-DCR 4% Net", sl("dcr10_4pct"), "#10b981", true)], "bar");
+      makeLineCard(g4, 42, "42. Volume Ratio (1.5x, 1x, 0.5x)", `1.5x+: ${lastVal(s.vr_15)}`, labels, [ds(">=1.5x", sl("vr_15"), "#10b981"), ds("1.0-1.5x", sl("vr_10"), "#3b82f6"), ds("<0.5x", sl("vr_05"), "#ef4444")]);
+      makeLineCard(g4, 43, "43. S&P 500 Current vs Previous Year", `SPX: ${lastVal(s.spx_curr)}`, labels, [ds("SPX Current", sl("spx_curr"), "#3b82f6"), ds("SPX 1Y Back", sl("spx_prev"), "#9ca3af")]);
+      makeLineCard(g4, 44, "44. Volume Spike Activity (>=2x Avg)", `Spikes: ${lastVal(s.vol_spike)}`, labels, [ds("2x+ Vol Spikes", sl("vol_spike"), "#f59e0b", true)], "bar");
+    }
+
+    async function loadData() {
+      const status = document.getElementById("statusPill");
+      try {
+        const res = await fetch("./data/breadth_data.json?t=" + Date.now());
+        if (!res.ok) throw new Error("JSON not found yet");
+        rawData = await res.json();
+        status.className = "pill live";
+        status.textContent = "● LIVE DATA (" + rawData.updated_at_utc + ")";
+        document.getElementById("universePill").textContent = "Universe: " + rawData.universe_size.toLocaleString() + " US Equities";
+        document.getElementById("sessionPill").textContent = "Session: " + rawData.latest_session;
+        render();
+      } catch (err) {
+        status.className = "pill demo";
+        status.textContent = "● WAITING FOR GITHUB ACTION (Run workflow once)";
+      }
+    }
+
+    document.querySelectorAll("[data-range]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-range]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentRange = parseInt(btn.dataset.range, 10);
+        render();
+      });
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", loadData);
+    document.getElementById("filterInput").addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase();
+      document.querySelectorAll(".card").forEach(c => {
+        c.style.display = c.dataset.title.includes(q) ? "flex" : "none";
+      });
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
