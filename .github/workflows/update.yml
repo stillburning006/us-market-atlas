@@ -2,7 +2,7 @@ name: Update US Market Breadth
 
 on:
   schedule:
-    - cron: '30 0 * * 1-5'
+    - cron: '30 4 * * 2-6'
   workflow_dispatch:
 
 permissions:
