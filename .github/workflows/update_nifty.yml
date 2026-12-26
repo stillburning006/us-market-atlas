@@ -2,7 +2,7 @@ name: Update Nifty Sector Returns
 
 on:
   schedule:
-    - cron: '30 10 * * 1-5'   # 10:30 UTC = 4:00 PM IST (Mon-Fri)
+    - cron: '30 12 * * 1-5'   # 6:00 PM IST, Mon–Fri   # 10:30 UTC = 4:00 PM IST (Mon-Fri)
   workflow_dispatch:
 
 permissions:
