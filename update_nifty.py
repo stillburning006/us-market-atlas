@@ -73,33 +73,69 @@ ALIASES = {
     "NIFTY500 HEALTHCARE": "NIFTY500 HEALTHCARE",
 }
 
-# Yahoo Finance tickers (official index symbols + liquid NSE ETF proxies) for 3M & 6M returns
+# Tier 2: Yahoo Finance official index symbols & liquid NSE ETF proxies
 YAHOO_MAP = {
     "Nifty Auto": "^CNXAUTO",
     "Nifty Bank": "^NSEBANK",
     "Nifty Consumer Durables": "CONSUMBEES.NS",
     "Nifty Financial Services": "FINIETF.NS",
-    "Nifty Financial Services 25/50": "^CNXFIN",
+    "Nifty Financial Services 25/50": "FINIETF.NS",
     "Nifty Financial Services Ex-Bank": "FINIETF.NS",
     "Nifty FMCG": "^CNXFMCG",
     "Nifty Healthcare": "HEALTHIETF.NS",
     "Nifty IT": "^CNXIT",
-    "Nifty Media": "^CNXMEDIA",
+    "Nifty Media": "NIFTY_MEDIA.NS",
     "Nifty Metal": "^CNXMETAL",
     "Nifty Oil & Gas": "OILIETF.NS",
     "Nifty Pharma": "^CNXPHARMA",
     "Nifty Private Bank": "PVTBANIETF.NS",
     "Nifty PSU Bank": "^CNXPSUBANK",
     "Nifty Realty": "^CNXREALTY",
-    "Nifty Commodities": "^CNXCMDT",
+    "Nifty MidSmall Healthcare": "HEALTHIETF.NS",
+    "Nifty500 Healthcare": "HEALTHIETF.NS",
+    "Nifty REITs & Realty": "^CNXREALTY",
+    "Nifty Capital Markets": "HDFCMOMENT.NS",
+    "Nifty Commodities": "COMMOIETF.NS",
     "Nifty CPSE": "CPSEETF.NS",
     "Nifty Energy": "^CNXENERGY",
     "Nifty India Defence": "MODEFENCE.NS",
+    "Nifty India Infrastructure & Logistics": "INFRAIETF.NS",
     "Nifty India Manufacturing": "MAKEINDIA.NS",
     "Nifty MidSmall India Consumption": "^CNXCONSUM",
     "Nifty MNC": "^CNXMNC",
     "Nifty PSE": "^CNXPSE",
-    "Nifty Capital Markets": "HDFCMOMENT.NS",
+}
+
+# Tier 3: Equal-weight bellwether stock baskets for specialized/niche sub-groups
+# Used automatically whenever an index is missing from NSE/Yahoo or missing 3M/6M.
+BASKET_MAP = {
+    "Nifty Media": ["SUNTV.NS", "ZEEL.NS", "PVRINOX.NS", "NETWORK18.NS"],
+    "Nifty Capital Goods": ["LT.NS", "SIEMENS.NS", "ABB.NS", "CGPOWER.NS"],
+    "Nifty Cement": ["ULTRACEMCO.NS", "AMBUJACEM.NS", "SHREECEM.NS", "DALBHARAT.NS"],
+    "Nifty Chemicals": ["SRF.NS", "PIDILITIND.NS", "DEEPAKNTR.NS", "NAVINFLUOR.NS"],
+    "Nifty Commercial & Transport Services": ["CONCOR.NS", "DELHIVERY.NS", "INDIGO.NS", "ADANIPORTS.NS"],
+    "Nifty Construction": ["LT.NS", "NCC.NS", "KNRC.NS", "KEC.NS"],
+    "Nifty Consumer Services": ["TRENT.NS", "ETERNAL.NS", "DMART.NS", "INDHOTEL.NS"],
+    "Nifty Hospitals": ["APOLLOHOSP.NS", "MAXHEALTH.NS", "FORTIS.NS", "NH.NS"],
+    "Nifty Housing Finance": ["LICHSGFIN.NS", "PNBHOUSING.NS", "CANFINHOME.NS", "AAVAS.NS"],
+    "Nifty Insurance": ["HDFCLIFE.NS", "SBILIFE.NS", "ICICIPRULI.NS", "ICICIGI.NS"],
+    "Nifty Power": ["NTPC.NS", "POWERGRID.NS", "TATAPOWER.NS", "JSWENERGY.NS"],
+    "Nifty Retail": ["TRENT.NS", "DMART.NS", "ABFRL.NS", "V2RETAIL.NS"],
+    "Nifty Small Finance Banks & Microfinance Institutions": ["AUBANK.NS", "EQUITASBNK.NS", "UJJIVANSFB.NS", "CREDITACC.NS"],
+    "Nifty Sugar & Ethanol": ["BALRAMCHIN.NS", "TRIVENI.NS", "EIDPARRY.NS", "RENUKA.NS"],
+    "Nifty Telecommunications": ["BHARTIARTL.NS", "INDUSTOWER.NS", "TATACOMM.NS", "HFCL.NS"],
+    "Nifty AI Catalysts": ["TCS.NS", "INFY.NS", "PERSISTENT.NS", "TATAELXSI.NS"],
+    "Nifty Conglomerate 50": ["RELIANCE.NS", "LT.NS", "GRASIM.NS", "ADANIENT.NS"],
+    "Nifty Core Housing": ["ULTRACEMCO.NS", "ASIANPAINT.NS", "HAVELLS.NS", "ASTRAL.NS"],
+    "Nifty Housing": ["DLF.NS", "GODREJPROP.NS", "OBEROIRLTY.NS", "ULTRACEMCO.NS"],
+    "Nifty India Defence Equal Weight": ["HAL.NS", "BEL.NS", "MAZDOCK.NS", "COCHINSHIP.NS"],
+    "Nifty India Internet": ["ETERNAL.NS", "NAUKRI.NS", "POLICYBZR.NS", "NYKAA.NS"],
+    "Nifty India New Age Consumption": ["ETERNAL.NS", "NYKAA.NS", "DMART.NS", "TRENT.NS"],
+    "Nifty IPO": ["POLICYBZR.NS", "NYKAA.NS", "DELHIVERY.NS", "KFINTECH.NS"],
+    "Nifty Mobility": ["MARUTI.NS", "TATAMOTORS.NS", "M&M.NS", "EICHERMOT.NS"],
+    "Nifty Non-Cyclical Consumer": ["HINDUNILVR.NS", "ITC.NS", "NESTLEIND.NS", "BRITANNIA.NS"],
+    "Nifty Rural": ["M&M.NS", "HEROMOTOCO.NS", "COROMANDEL.NS", "ESCORTS.NS"],
+    "Nifty Transportation & Logistics": ["INDIGO.NS", "ADANIPORTS.NS", "CONCOR.NS", "BLUEDART.NS"],
 }
 
 
@@ -132,73 +168,123 @@ def fetch_nse_all_indices():
     return []
 
 
-def fetch_yahoo_3m_6m(symbol: str):
+def fetch_yahoo_closes(symbol: str, cache: dict):
     if not symbol:
-        return "", ""
+        return []
+    if symbol in cache:
+        return cache[symbol]
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=1y&interval=1d"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         closes = [c for c in data["chart"]["result"][0]["indicators"]["quote"][0]["close"] if isinstance(c, (int, float))]
-        if len(closes) < 64:
-            return "", ""
-        latest = closes[-1]
-        r_3m = f"{(latest - closes[-64]) / closes[-64] * 100:.2f}%"
-        r_6m = f"{(latest - closes[-127]) / closes[-127] * 100:.2f}%" if len(closes) >= 127 else ""
-        return r_3m, r_6m
-    except Exception as e:
-        print(f"Yahoo 3M/6M skipped for {symbol}: {e}")
-        return "", ""
+        cache[symbol] = closes
+        time.sleep(0.15)
+        return closes
+    except Exception:
+        cache[symbol] = []
+        return []
+
+
+def calc_period_returns_from_closes(closes):
+    """Returns dict of {1D, 1W, 1M, 3M, 6M} floats in percent, or None if insufficient history."""
+    out = {"1D": None, "1W": None, "1M": None, "3M": None, "6M": None}
+    if len(closes) < 2:
+        return out
+    latest = closes[-1]
+    lookbacks = {"1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126}
+    for k, lb in lookbacks.items():
+        idx = len(closes) - 1 - lb
+        if idx >= 0 and closes[idx] > 0:
+            out[k] = (latest - closes[idx]) / closes[idx] * 100.0
+    return out
+
+
+def fetch_basket_returns(symbols, cache):
+    agg = {"1D": [], "1W": [], "1M": [], "3M": [], "6M": []}
+    for sym in symbols:
+        closes = fetch_yahoo_closes(sym, cache)
+        rets = calc_period_returns_from_closes(closes)
+        for k, v in rets.items():
+            if v is not None:
+                agg[k].append(v)
+    return {k: (sum(v) / len(v) if v else None) for k, v in agg.items()}
 
 
 def norm(name: str) -> str:
     return " ".join(name.upper().replace("-", " ").split())
 
 
+def fmt_pct(val):
+    return f"{val:.2f}%" if val is not None else ""
+
+
 def pct_from_ago(last, ago):
     try:
         last_f, ago_f = float(last), float(ago)
         if ago_f > 0:
-            return f"{(last_f - ago_f) / ago_f * 100:.2f}%"
+            return (last_f - ago_f) / ago_f * 100.0
     except (TypeError, ValueError):
         pass
-    return ""
+    return None
 
 
 def main():
     items = fetch_nse_all_indices()
     by_name = {norm(item.get("index", "") or item.get("indexSymbol", "")): item for item in items}
+    yahoo_cache = {}
 
     rows = [["DESCRIPTION", "INDEX", "1 D RET%", "1W RET%", "1M RET%", "3M RET%", "6M RET%"]]
-    nse_ok = 0
-    yf_ok = 0
+    filled_full = 0
 
     for category, display_name in INDICES:
+        vals = {"1D": None, "1W": None, "1M": None, "3M": None, "6M": None}
+
+        # Tier 1: NSE allIndices (exact official 1D/1W/1M)
         item = by_name.get(norm(display_name))
         if not item and display_name.upper() in ALIASES:
             item = by_name.get(norm(ALIASES[display_name.upper()]))
-
-        r_1d = r_1w = r_1m = ""
         if item:
-            nse_ok += 1
             last = item.get("last")
             p_1d = item.get("percentChange")
-            r_1d = f"{float(p_1d):.2f}%" if p_1d is not None else ""
-            r_1w = pct_from_ago(last, item.get("oneWeekAgoVal"))
-            r_1m = pct_from_ago(last, item.get("oneMonthAgoVal"))
+            vals["1D"] = float(p_1d) if p_1d is not None else None
+            vals["1W"] = pct_from_ago(last, item.get("oneWeekAgoVal"))
+            vals["1M"] = pct_from_ago(last, item.get("oneMonthAgoVal"))
 
-        r_3m, r_6m = fetch_yahoo_3m_6m(YAHOO_MAP.get(display_name, ""))
-        if r_3m or r_6m:
-            yf_ok += 1
-            time.sleep(0.2)
+        # Tier 2: Yahoo Finance index/ETF proxy (fills missing periods, especially 3M/6M)
+        yf_sym = YAHOO_MAP.get(display_name, "")
+        if yf_sym and any(v is None for v in vals.values()):
+            y_rets = calc_period_returns_from_closes(fetch_yahoo_closes(yf_sym, yahoo_cache))
+            for k in vals:
+                if vals[k] is None and y_rets[k] is not None:
+                    vals[k] = y_rets[k]
 
-        rows.append([category, display_name, r_1d, r_1w, r_1m, r_3m, r_6m])
+        # Tier 3: Equal-weight bellwether stock basket (fills remaining niche sub-groups)
+        basket = BASKET_MAP.get(display_name)
+        if basket and any(v is None for v in vals.values()):
+            b_rets = fetch_basket_returns(basket, yahoo_cache)
+            for k in vals:
+                if vals[k] is None and b_rets[k] is not None:
+                    vals[k] = b_rets[k]
+
+        if all(v is not None for v in vals.values()):
+            filled_full += 1
+
+        rows.append([
+            category,
+            display_name,
+            fmt_pct(vals["1D"]),
+            fmt_pct(vals["1W"]),
+            fmt_pct(vals["1M"]),
+            fmt_pct(vals["3M"]),
+            fmt_pct(vals["6M"]),
+        ])
 
     with open("nifty_returns.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(rows)
 
-    print(f"Wrote nifty_returns.csv: NSE 1D/1W/1M for {nse_ok}/55, Yahoo 3M/6M for {yf_ok}/55.")
+    print(f"Wrote nifty_returns.csv: {filled_full}/{len(INDICES)} rows fully populated (all 5 periods).")
 
 
 if __name__ == "__main__":
