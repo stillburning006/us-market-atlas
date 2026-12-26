@@ -4,9 +4,7 @@ import urllib.request
 import urllib.parse
 import http.cookiejar
 import json
-from datetime import datetime, timedelta
 
-# Complete list matching your Google Sheet tab exactly
 INDICES = [
     ("Core Sectoral", "Nifty Auto"),
     ("Core Sectoral", "Nifty Bank"),
@@ -75,6 +73,35 @@ ALIASES = {
     "NIFTY500 HEALTHCARE": "NIFTY500 HEALTHCARE",
 }
 
+# Yahoo Finance tickers (official index symbols + liquid NSE ETF proxies) for 3M & 6M returns
+YAHOO_MAP = {
+    "Nifty Auto": "^CNXAUTO",
+    "Nifty Bank": "^NSEBANK",
+    "Nifty Consumer Durables": "CONSUMBEES.NS",
+    "Nifty Financial Services": "FINIETF.NS",
+    "Nifty Financial Services 25/50": "^CNXFIN",
+    "Nifty Financial Services Ex-Bank": "FINIETF.NS",
+    "Nifty FMCG": "^CNXFMCG",
+    "Nifty Healthcare": "HEALTHIETF.NS",
+    "Nifty IT": "^CNXIT",
+    "Nifty Media": "^CNXMEDIA",
+    "Nifty Metal": "^CNXMETAL",
+    "Nifty Oil & Gas": "OILIETF.NS",
+    "Nifty Pharma": "^CNXPHARMA",
+    "Nifty Private Bank": "PVTBANIETF.NS",
+    "Nifty PSU Bank": "^CNXPSUBANK",
+    "Nifty Realty": "^CNXREALTY",
+    "Nifty Commodities": "^CNXCMDT",
+    "Nifty CPSE": "CPSEETF.NS",
+    "Nifty Energy": "^CNXENERGY",
+    "Nifty India Defence": "MODEFENCE.NS",
+    "Nifty India Manufacturing": "MAKEINDIA.NS",
+    "Nifty MidSmall India Consumption": "^CNXCONSUM",
+    "Nifty MNC": "^CNXMNC",
+    "Nifty PSE": "^CNXPSE",
+    "Nifty Capital Markets": "HDFCMOMENT.NS",
+}
+
 
 def build_opener():
     cj = http.cookiejar.CookieJar()
@@ -87,77 +114,41 @@ def build_opener():
     return opener
 
 
-def init_session_and_all_indices():
-    domains = ["https://www.nseindia.in", "https://www.nseindia.com"]
-    last_err = None
-
-    for base in domains:
+def fetch_nse_all_indices():
+    for base in ["https://www.nseindia.in", "https://www.nseindia.com"]:
         opener = build_opener()
         try:
-            req_home = urllib.request.Request(base, headers={"Referer": base + "/"})
-            with opener.open(req_home, timeout=15):
+            with opener.open(urllib.request.Request(base, headers={"Referer": base + "/"}), timeout=15):
                 pass
             time.sleep(1.5)
-
             api_url = f"{base}/api/allIndices"
-            req_api = urllib.request.Request(api_url, headers={"Referer": f"{base}/market-data/live-market-indices"})
-            with opener.open(req_api, timeout=20) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-                items = payload.get("data", [])
+            with opener.open(urllib.request.Request(api_url, headers={"Referer": f"{base}/market-data/live-market-indices"}), timeout=20) as resp:
+                items = json.loads(resp.read().decode("utf-8")).get("data", [])
                 if items:
-                    print(f"Connected to {base} — fetched {len(items)} indices from allIndices")
-                    return opener, base, items
+                    print(f"NSE allIndices: fetched {len(items)} indices from {base}")
+                    return items
         except Exception as e:
-            last_err = e
-            print(f"Attempt failed on {base}: {e}")
-            time.sleep(1.0)
-
-    raise RuntimeError(f"Could not fetch NSE allIndices API: {last_err}")
+            print(f"NSE attempt failed on {base}: {e}")
+    return []
 
 
-def fetch_historical_3m_6m(opener, base, index_type_name):
-    """Fetches ~200 days of daily closes from NSE historical API to compute 3M (63 sessions) & 6M (126 sessions)."""
-    end_dt = datetime.now()
-    start_dt = end_dt - timedelta(days=205)
-    from_str = start_dt.strftime("%d-%m-%Y")
-    to_str = end_dt.strftime("%d-%m-%Y")
-
-    encoded_type = urllib.parse.quote(index_type_name)
-    url = f"{base}/api/historical/indicesHistory?indexType={encoded_type}&from={from_str}&to={to_str}"
-    headers = {"Referer": f"{base}/reports-indices-historical-index-data"}
-
+def fetch_yahoo_3m_6m(symbol: str):
+    if not symbol:
+        return "", ""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=1y&interval=1d"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        req = urllib.request.Request(url, headers=headers)
-        with opener.open(req, timeout=20) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        records = payload.get("data", {}).get("indexCloseOnlineRecords", [])
-        if not records:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        closes = [c for c in data["chart"]["result"][0]["indicators"]["quote"][0]["close"] if isinstance(c, (int, float))]
+        if len(closes) < 64:
             return "", ""
-
-        # Sort chronologically by timestamp field
-        records.sort(key=lambda r: r.get("EOD_TIMESTAMP", ""), reverse=False)
-        closes = []
-        for r in records:
-            val = r.get("EOD_CLOSE_INDEX_VAL")
-            if isinstance(val, (int, float)) and val > 0:
-                closes.append(val)
-
-        if len(closes) < 20:
-            return "", ""
-
         latest = closes[-1]
-
-        def pct(days_back):
-            idx = len(closes) - 1 - days_back
-            if idx < 0 or closes[idx] <= 0:
-                return ""
-            return f"{(latest - closes[idx]) / closes[idx] * 100:.2f}%"
-
-        r_3m = pct(63) if len(closes) > 63 else ""
-        r_6m = pct(126) if len(closes) > 126 else ""
+        r_3m = f"{(latest - closes[-64]) / closes[-64] * 100:.2f}%"
+        r_6m = f"{(latest - closes[-127]) / closes[-127] * 100:.2f}%" if len(closes) >= 127 else ""
         return r_3m, r_6m
     except Exception as e:
-        print(f"History fetch skipped for {index_type_name}: {e}")
+        print(f"Yahoo 3M/6M skipped for {symbol}: {e}")
         return "", ""
 
 
@@ -167,8 +158,7 @@ def norm(name: str) -> str:
 
 def pct_from_ago(last, ago):
     try:
-        last_f = float(last)
-        ago_f = float(ago)
+        last_f, ago_f = float(last), float(ago)
         if ago_f > 0:
             return f"{(last_f - ago_f) / ago_f * 100:.2f}%"
     except (TypeError, ValueError):
@@ -177,48 +167,38 @@ def pct_from_ago(last, ago):
 
 
 def main():
-    opener, base, items = init_session_and_all_indices()
-    by_name = {}
-    for item in items:
-        key = norm(item.get("index", "") or item.get("indexSymbol", ""))
-        if key:
-            by_name[key] = item
+    items = fetch_nse_all_indices()
+    by_name = {norm(item.get("index", "") or item.get("indexSymbol", "")): item for item in items}
 
     rows = [["DESCRIPTION", "INDEX", "1 D RET%", "1W RET%", "1M RET%", "3M RET%", "6M RET%"]]
-    matched = 0
-    hist_ok = 0
+    nse_ok = 0
+    yf_ok = 0
 
     for category, display_name in INDICES:
-        key = norm(display_name)
-        item = by_name.get(key)
-        if not item:
-            alias = ALIASES.get(display_name.upper())
-            if alias:
-                item = by_name.get(norm(alias))
+        item = by_name.get(norm(display_name))
+        if not item and display_name.upper() in ALIASES:
+            item = by_name.get(norm(ALIASES[display_name.upper()]))
 
+        r_1d = r_1w = r_1m = ""
         if item:
-            matched += 1
+            nse_ok += 1
             last = item.get("last")
             p_1d = item.get("percentChange")
             r_1d = f"{float(p_1d):.2f}%" if p_1d is not None else ""
             r_1w = pct_from_ago(last, item.get("oneWeekAgoVal"))
             r_1m = pct_from_ago(last, item.get("oneMonthAgoVal"))
 
-            # Use NSE's exact index string when querying historical data
-            nse_name = item.get("index") or item.get("indexSymbol") or display_name.upper()
-            r_3m, r_6m = fetch_historical_3m_6m(opener, base, nse_name)
-            if r_3m or r_6m:
-                hist_ok += 1
+        r_3m, r_6m = fetch_yahoo_3m_6m(YAHOO_MAP.get(display_name, ""))
+        if r_3m or r_6m:
+            yf_ok += 1
+            time.sleep(0.2)
 
-            rows.append([category, display_name, r_1d, r_1w, r_1m, r_3m, r_6m])
-            time.sleep(0.6)  # Gentle pause to avoid NSE rate-limiting
-        else:
-            rows.append([category, display_name, "", "", "", "", ""])
+        rows.append([category, display_name, r_1d, r_1w, r_1m, r_3m, r_6m])
 
     with open("nifty_returns.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(rows)
 
-    print(f"Wrote nifty_returns.csv: matched {matched}/{len(INDICES)} indices, historical 3M/6M populated for {hist_ok}.")
+    print(f"Wrote nifty_returns.csv: NSE 1D/1W/1M for {nse_ok}/55, Yahoo 3M/6M for {yf_ok}/55.")
 
 
 if __name__ == "__main__":
