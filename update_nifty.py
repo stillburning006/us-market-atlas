@@ -65,7 +65,6 @@ INDICES = [
     ("Thematic & Sub-Sector", "Nifty Transportation & Logistics"),
 ]
 
-# Name aliases for slight NSE API spelling differences
 ALIASES = {
     "NIFTY HEALTHCARE": "NIFTY HEALTHCARE INDEX",
     "NIFTY OIL & GAS": "NIFTY OIL & GAS",
@@ -73,7 +72,6 @@ ALIASES = {
     "NIFTY500 HEALTHCARE": "NIFTY500 HEALTHCARE",
 }
 
-# Tier 2: Yahoo Finance official index symbols & liquid NSE ETF proxies
 YAHOO_MAP = {
     "Nifty Auto": "^CNXAUTO",
     "Nifty Bank": "^NSEBANK",
@@ -106,8 +104,6 @@ YAHOO_MAP = {
     "Nifty PSE": "^CNXPSE",
 }
 
-# Tier 3: Equal-weight bellwether stock baskets for specialized/niche sub-groups
-# Used automatically whenever an index is missing from NSE/Yahoo or missing 3M/6M.
 BASKET_MAP = {
     "Nifty Media": ["SUNTV.NS", "ZEEL.NS", "PVRINOX.NS", "NETWORK18.NS"],
     "Nifty Capital Goods": ["LT.NS", "SIEMENS.NS", "ABB.NS", "CGPOWER.NS"],
@@ -168,9 +164,10 @@ def fetch_nse_all_indices():
     return []
 
 
-def fetch_yahoo_closes(symbol: str, cache: dict):
+def fetch_yahoo_ohlc(symbol: str, cache: dict):
+    """Returns tuple of (closes, highs) aligned by trading day."""
     if not symbol:
-        return []
+        return [], []
     if symbol in cache:
         return cache[symbol]
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=1y&interval=1d"
@@ -178,18 +175,27 @@ def fetch_yahoo_closes(symbol: str, cache: dict):
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        closes = [c for c in data["chart"]["result"][0]["indicators"]["quote"][0]["close"] if isinstance(c, (int, float))]
-        cache[symbol] = closes
+        quote = data["chart"]["result"][0]["indicators"]["quote"][0]
+        raw_c = quote.get("close", [])
+        raw_h = quote.get("high", [])
+        closes, highs = [], []
+        for c, h in zip(raw_c, raw_h):
+            if isinstance(c, (int, float)):
+                closes.append(c)
+                highs.append(h if isinstance(h, (int, float)) else c)
+        cache[symbol] = (closes, highs)
         time.sleep(0.15)
-        return closes
+        return closes, highs
     except Exception:
-        cache[symbol] = []
-        return []
+        cache[symbol] = ([], [])
+        return [], []
 
 
-def calc_period_returns_from_closes(closes):
-    """Returns dict of {1D, 1W, 1M, 3M, 6M} floats in percent, or None if insufficient history."""
-    out = {"1D": None, "1W": None, "1M": None, "3M": None, "6M": None}
+def calc_metrics_from_ohlc(closes, highs):
+    out = {
+        "1D": None, "1W": None, "1M": None, "3M": None, "6M": None,
+        "DIST_3M_HIGH": None, "DIST_52W_HIGH": None,
+    }
     if len(closes) < 2:
         return out
     latest = closes[-1]
@@ -198,15 +204,27 @@ def calc_period_returns_from_closes(closes):
         idx = len(closes) - 1 - lb
         if idx >= 0 and closes[idx] > 0:
             out[k] = (latest - closes[idx]) / closes[idx] * 100.0
+
+    # Distance from 3-month high (last ~63 trading sessions)
+    h_3m = max(highs[-63:]) if highs else None
+    if h_3m and h_3m > 0:
+        out["DIST_3M_HIGH"] = (latest - h_3m) / h_3m * 100.0
+
+    # Distance from 52-week high (full 1-year window)
+    h_52w = max(highs) if highs else None
+    if h_52w and h_52w > 0:
+        out["DIST_52W_HIGH"] = (latest - h_52w) / h_52w * 100.0
+
     return out
 
 
-def fetch_basket_returns(symbols, cache):
-    agg = {"1D": [], "1W": [], "1M": [], "3M": [], "6M": []}
+def fetch_basket_metrics(symbols, cache):
+    keys = ["1D", "1W", "1M", "3M", "6M", "DIST_3M_HIGH", "DIST_52W_HIGH"]
+    agg = {k: [] for k in keys}
     for sym in symbols:
-        closes = fetch_yahoo_closes(sym, cache)
-        rets = calc_period_returns_from_closes(closes)
-        for k, v in rets.items():
+        closes, highs = fetch_yahoo_ohlc(sym, cache)
+        m = calc_metrics_from_ohlc(closes, highs)
+        for k, v in m.items():
             if v is not None:
                 agg[k].append(v)
     return {k: (sum(v) / len(v) if v else None) for k, v in agg.items()}
@@ -235,13 +253,19 @@ def main():
     by_name = {norm(item.get("index", "") or item.get("indexSymbol", "")): item for item in items}
     yahoo_cache = {}
 
-    rows = [["DESCRIPTION", "INDEX", "1 D RET%", "1W RET%", "1M RET%", "3M RET%", "6M RET%"]]
+    rows = [[
+        "DESCRIPTION", "INDEX", "1 D RET%", "1W RET%", "1M RET%",
+        "3M RET%", "6M RET%", "DIST 3M HIGH%", "DIST 52W HIGH%",
+    ]]
     filled_full = 0
 
     for category, display_name in INDICES:
-        vals = {"1D": None, "1W": None, "1M": None, "3M": None, "6M": None}
+        vals = {
+            "1D": None, "1W": None, "1M": None, "3M": None, "6M": None,
+            "DIST_3M_HIGH": None, "DIST_52W_HIGH": None,
+        }
 
-        # Tier 1: NSE allIndices (exact official 1D/1W/1M)
+        # Tier 1: NSE allIndices (exact official 1D/1W/1M + yearHigh if present)
         item = by_name.get(norm(display_name))
         if not item and display_name.upper() in ALIASES:
             item = by_name.get(norm(ALIASES[display_name.upper()]))
@@ -251,22 +275,24 @@ def main():
             vals["1D"] = float(p_1d) if p_1d is not None else None
             vals["1W"] = pct_from_ago(last, item.get("oneWeekAgoVal"))
             vals["1M"] = pct_from_ago(last, item.get("oneMonthAgoVal"))
+            vals["DIST_52W_HIGH"] = pct_from_ago(last, item.get("yearHigh"))
 
-        # Tier 2: Yahoo Finance index/ETF proxy (fills missing periods, especially 3M/6M)
+        # Tier 2: Yahoo Finance index/ETF proxy (fills 3M/6M and missing high distances)
         yf_sym = YAHOO_MAP.get(display_name, "")
         if yf_sym and any(v is None for v in vals.values()):
-            y_rets = calc_period_returns_from_closes(fetch_yahoo_closes(yf_sym, yahoo_cache))
+            closes, highs = fetch_yahoo_ohlc(yf_sym, yahoo_cache)
+            y_m = calc_metrics_from_ohlc(closes, highs)
             for k in vals:
-                if vals[k] is None and y_rets[k] is not None:
-                    vals[k] = y_rets[k]
+                if vals[k] is None and y_m[k] is not None:
+                    vals[k] = y_m[k]
 
         # Tier 3: Equal-weight bellwether stock basket (fills remaining niche sub-groups)
         basket = BASKET_MAP.get(display_name)
         if basket and any(v is None for v in vals.values()):
-            b_rets = fetch_basket_returns(basket, yahoo_cache)
+            b_m = fetch_basket_metrics(basket, yahoo_cache)
             for k in vals:
-                if vals[k] is None and b_rets[k] is not None:
-                    vals[k] = b_rets[k]
+                if vals[k] is None and b_m[k] is not None:
+                    vals[k] = b_m[k]
 
         if all(v is not None for v in vals.values()):
             filled_full += 1
@@ -279,12 +305,14 @@ def main():
             fmt_pct(vals["1M"]),
             fmt_pct(vals["3M"]),
             fmt_pct(vals["6M"]),
+            fmt_pct(vals["DIST_3M_HIGH"]),
+            fmt_pct(vals["DIST_52W_HIGH"]),
         ])
 
     with open("nifty_returns.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(rows)
 
-    print(f"Wrote nifty_returns.csv: {filled_full}/{len(INDICES)} rows fully populated (all 5 periods).")
+    print(f"Wrote nifty_returns.csv: {filled_full}/{len(INDICES)} rows fully populated (all 7 metrics).")
 
 
 if __name__ == "__main__":
