@@ -266,6 +266,7 @@ def main():
         }
 
         # Tier 1: NSE allIndices (exact official 1D/1W/1M + yearHigh if present)
+      
         item = by_name.get(norm(display_name))
         if not item and display_name.upper() in ALIASES:
             item = by_name.get(norm(ALIASES[display_name.upper()]))
@@ -293,7 +294,11 @@ def main():
             for k in vals:
                 if vals[k] is None and b_m[k] is not None:
                     vals[k] = b_m[k]
-
+ # Sanity guard: 3M high cannot be higher than 52W high,
+        # so DIST 3M HIGH% can never be more negative than DIST 52W HIGH%.
+        if vals["DIST_3M_HIGH"] is not None and vals["DIST_52W_HIGH"] is not None:
+            if vals["DIST_3M_HIGH"] < vals["DIST_52W_HIGH"]:
+                vals["DIST_3M_HIGH"] = vals["DIST_52W_HIGH"]
         if all(v is not None for v in vals.values()):
             filled_full += 1
 
